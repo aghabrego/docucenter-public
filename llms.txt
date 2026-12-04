@@ -1,0 +1,234 @@
+# DocuCenter — Guía para agentes de IA
+
+> Archivo de entrada machine-readable. Describe el sistema DocuCenter
+> (facturación electrónica multi-tenant, Panamá y República Dominicana) para
+> que un agente de IA pueda operar, extender o diagnosticar el sistema.
+>
+> **Sitio:** https://aghabrego.github.io/docucenter-public/
+> **Código fuente:** repo privado `docucenter` (Laravel 9)
+> **Actualizado:** 2026-12-03
+
+---
+
+## Qué es DocuCenter
+
+Sistema de facturación electrónica multi-país y multi-tenant. Laravel 9 + PHP 8,
+Livewire 2 para el panel, Sanctum para la API, MariaDB con **una base de datos
+física por organización**, Redis para cache y colas, Google Document AI para
+OCR.
+
+**Países:** Panamá (principal, tipos de documento 01–10, DGI) y República
+Dominicana (tipos 31–47, DGII).
+
+**Proveedores PAC:** Alanube (PA), TheFactory HKA (PA), Digifact (PA),
+Alanube DOM (RD).
+
+**Integraciones:** Sage ACI Cloud, Sage 50, QuickBooks Online, Zoho Books,
+Xero, Shopify, Lightspeed (Retail y Serie R), InvuPOS, MaxGym, Meypar, Kart21,
+Aloha, Ezeete, Booqable, Cloudbeds, PlusMovil, Magaya, Fikable, SQL Server,
+Google Drive, WeirdBot, Apconecta.
+
+---
+
+## Métricas verificadas
+
+| Métrica | Cantidad |
+|---------|----------|
+| Archivos PHP en `app/` | 1,034 (~248,700 LOC) |
+| Modelos Eloquent | 125 |
+| Servicios | 75 (+ 18 contratos) |
+| Jobs asíncronos | 101 (34 colas) |
+| Comandos Artisan | 171 (16 grupos) |
+| Componentes Livewire | 277 |
+| Controladores HTTP | 30 |
+| Form Requests | 62 |
+| Middleware | 15 |
+| Traits | 16 |
+| Utils | 14 (+ 9 DTOs HKA) |
+| Helpers | 12 |
+| Reglas propias | 11 |
+| Migraciones | 156 |
+| Endpoints API | 75 |
+| Rutas web | 144 |
+| Stubs SQL (esquema tenant) | 51 |
+
+---
+
+## Reglas obligatorias (violarlas rompe el sistema)
+
+1. **Nunca** escribas en la BD principal lo que es del tenant. El aislamiento es
+   por base de datos física, no por columna.
+2. **Siempre** envuelve los cambios de conexión en `try/finally` con
+   `setDefaultConnection()`. Una fuga de conexión filtra datos de otra
+   organización.
+3. **Nunca** modifiques `->layout()` de un componente Livewire existente.
+4. **Todo endpoint** que toque datos de organización lleva
+   `check.activate.organization` — es lo que conmuta a la BD del tenant.
+5. **Sin emojis** en código, logs, mensajes de error ni commits.
+6. **Commits** en español, formato Conventional Commits: `tipo: descripción`.
+7. **Los pagos se truncan**, no se redondean (`PaymentCalculationHelper`).
+8. **El `dTipoRuc` explícito del XML manda** sobre la deducción por formato.
+9. **El QR se genera después de la firma** (contiene la clave pública del
+   emisor).
+10. **El fallo de un webhook nunca invalida la factura** ya emitida.
+
+---
+
+## Arquitectura en breve
+
+```
+BD PRINCIPAL (mysql)                    BD TENANT (una por organización)
+├─ organizations, users, roles          ├─ fe_header, fe_detail, fe_payment
+├─ pac_connections                       ├─ Customers_Exp/Imp, Vendors_Exp/Imp
+├─ *_configurations (QuickBooks,         ├─ Sales_*, Purchase_*, PurOrdr_*
+│  Lightspeed, InvuPOS, Drive…)          ├─ GJE_*, Chart_Exp
+├─ transactions, webhook_*              ├─ Vendor_Payment_*, Customer_Receipt_*
+├─ pac_emission_errors                  └─ Products_*, Jobs_*, InventoryAdjust_Imp
+└─ Catálogos fiscales (provinces…)      ⇅ DB::connection()->useDatabase($org->database)
+```
+
+**Regla Exp/Imp:**
+- `Exp` = exportado desde Sage50 hacia DocuCenter (lectura)
+- `Imp` = importado hacia Sage50, con tracking `Enviado` / `Error`
+
+---
+
+## El flujo de emisión
+
+```
+POST /api/v1/fe/emit_json_object
+  → EmitObjectRequest::prepareForValidation()
+       · ajusta dGen.iAmb según el endpoint del PAC (1 producción / 2 pruebas)
+       · en pruebas sobrescribe gEmis.dNombEm con el aviso de "ambiente de pruebas"
+  → validación (~90 reglas DGI, ver doc 13)
+  → createTransaction()  → tabla `transactions` (status=pending)
+  → EmitObjectJob::dispatch()  → cola `sales`, tries=3, timeout=300
+  → RESPUESTA 200 INMEDIATA
+
+EmitObjectJob::handle()
+  → switch (pacConnection->name)
+       'alanube' → processAlanube()   → AlanubeService
+       default   → processDefaultPac() → HKAService / DigifactService
+  → [HKA] FEXmlService: setCUFE → setGen → setItem → setTotal → signFE (RSA-SHA256) → setQR → SOAP
+  → persiste CUFE, dNroDF, dPtoFacDF y QR en fe_header
+  → evento FacturacionEmitida (el fallo del webhook no invalida la factura)
+```
+
+**Una respuesta 200 NO confirma la emisión.** Confirma que se aceptó para
+procesar.
+
+---
+
+## Cuadre de totales
+
+```
+dVTot = dTotNeto + dTotITBMS + dTotISC - dTotDesc + dTotAcar + dTotSeg
+```
+
+Tasas de ITBMS (`dTasaITBMS`): `00`=0%, `01`=7%, `02`=10%, `03`=15%.
+
+Reglas cruzadas críticas:
+- `iDest = 1` (consumo local) ⇒ `cPaisRec` **debe** ser `PA`
+- `iDest = 2` (exportación) ⇒ `cPaisRec` **no puede** ser `PA`
+- `iTipoRec` 01 (contribuyente) y 03 (gobierno) ⇒ RUC y ubicación **requeridos**
+- `iDoc` 04 (nota de crédito) y 05 (nota de débito) ⇒ `gDFRef` **requerida**
+
+---
+
+## Documentación de la sección `arquitectura/`
+
+| # | Documento | Contenido |
+|---|-----------|-----------|
+| 00 | [Índice y convenciones](https://aghabrego.github.io/docucenter-public/arquitectura/00-indice-general/) | Métricas, reglas del proyecto, glosario, mapa de responsabilidades |
+| 01 | [Arquitectura general](https://aghabrego.github.io/docucenter-public/arquitectura/01-arquitectura-general/) | Multi-tenancy, conexiones, colas, middleware, despliegue, scheduler |
+| 02 | [Modelo de datos](https://aghabrego.github.io/docucenter-public/arquitectura/02-modelos-datos/) | Los 125 modelos con tabla, ubicación, PK y traits |
+| 03 | [Servicios e integraciones](https://aghabrego.github.io/docucenter-public/arquitectura/03-servicios-integraciones/) | Los 75 servicios, contratos, facades, registro automático |
+| 04 | [Jobs y colas](https://aghabrego.github.io/docucenter-public/arquitectura/04-jobs-colas/) | Los 101 jobs, 34 colas, estados granulares, reintentos |
+| 05 | [Comandos de consola](https://aghabrego.github.io/docucenter-public/arquitectura/05-comandos-consola/) | Los 171 comandos Artisan por categoría |
+| 06 | [Controladores y rutas](https://aghabrego.github.io/docucenter-public/arquitectura/06-controllers-rutas/) | Los 30 controladores, 75 rutas API, 144 rutas web |
+| 07 | [Livewire y panel admin](https://aghabrego.github.io/docucenter-public/arquitectura/07-livewire-panel-admin/) | Los 277 componentes del panel |
+| 08 | [Migraciones y BD](https://aghabrego.github.io/docucenter-public/arquitectura/08-migraciones-bd/) | Las 156 migraciones, stubs SQL, tenancy |
+| 09 | [Traits, utils y helpers](https://aghabrego.github.io/docucenter-public/arquitectura/09-traits-utils-helpers/) | 16 traits, 14 utils, 12 helpers, 11 reglas |
+| 10 | [Flujos de FE](https://aghabrego.github.io/docucenter-public/arquitectura/10-flujos-facturacion-electronica/) | Emisión por PAC, importación, descargas, errores, emisión masiva |
+| 11 | [Dominio de negocio](https://aghabrego.github.io/docucenter-public/arquitectura/11-dominio-negocio/) | Las entidades y las 10 invariantes del sistema |
+| 12 | [Catálogo de integraciones](https://aghabrego.github.io/docucenter-public/arquitectura/12-catalogo-integraciones/) | Las 28 integraciones y su autenticación |
+| 13 | [Reglas y validaciones](https://aghabrego.github.io/docucenter-public/arquitectura/13-reglas-negocio-validaciones/) | Las ~90 reglas de FE, ITBMS, RUC, pagos |
+| 14 | [Referencia API](https://aghabrego.github.io/docucenter-public/arquitectura/14-referencia-api/) | Los 75 endpoints con middleware y contrato |
+| 15 | [Módulos funcionales](https://aghabrego.github.io/docucenter-public/arquitectura/15-modulos-funcionales/) | Los 25 módulos del panel y del negocio |
+| 16 | [Arquitectura de testing](https://aghabrego.github.io/docucenter-public/arquitectura/16-testing/) | Los 137 tests, 40 fixtures, cobertura y huecos |
+| 17 | [Configuración y providers](https://aghabrego.github.io/docucenter-public/arquitectura/17-configuracion-providers/) | 31 configs, 7 providers, 33 CRUD, exports, eventos |
+| 18 | [Despliegue y producción](https://aghabrego.github.io/docucenter-public/arquitectura/18-despliegue-produccion/) | nginx + PHP-FPM, cron, workers, checklist de despliegue |
+| 19 | [Integración QuickBooks](https://aghabrego.github.io/docucenter-public/arquitectura/19-integracion-quickbooks/) | Los dos flujos de sync, estados, deduplicación, monitor |
+
+---
+
+## Otras secciones del sitio
+
+| Sección | Para qué |
+|---------|----------|
+| [APIs](https://aghabrego.github.io/docucenter-public/api/) | Contrato de las APIs para integradores (payload, ejemplos, respuestas) |
+| [Integraciones](https://aghabrego.github.io/docucenter-public/integrations/) | Guías de integración con terceros |
+| [Testing](https://aghabrego.github.io/docucenter-public/testing/) | Scripts y casos de prueba |
+| [Troubleshooting](https://aghabrego.github.io/docucenter-public/troubleshooting/) | Resolución de errores conocidos |
+| [Validaciones](https://aghabrego.github.io/docucenter-public/validations/) | Reglas de negocio y validaciones específicas |
+| [Optimizaciones](https://aghabrego.github.io/docucenter-public/optimizations/) | Rendimiento, índices, circuit breakers |
+| [Training Document AI](https://aghabrego.github.io/docucenter-public/document-ai-training-workflow/) | Entrenamiento de modelos de Google Document AI |
+
+---
+
+## Comandos frecuentes
+
+```bash
+# Listar y ejecutar comandos
+php artisan list
+php artisan <comando>
+
+# Diagnóstico
+php artisan documentai:verify
+php artisan documentai:debug-ocr --document=1
+php artisan trace:invoice-number-flow --org-id=22 --user-id=1
+php artisan find:purchase-tables --org_id=22
+
+# Mantenimiento
+php artisan maintenance:clean-transactions --days=90
+php artisan maintenance:clean-archives --days=90
+
+# Verificación de FE
+php artisan fe:verify-or-issue-faith-from-issuance
+
+# Sincronizaciones (normalmente las corre el scheduler)
+php artisan word:update-invu-pos-module
+php artisan word:update-intuit-orders
+php artisan word:update-lightspeed-module
+php artisan cloudbeds:download-invoices --days=0
+php artisan cloudbeds:upload-sales-zoho
+```
+
+---
+
+## Convenciones de commits
+
+```
+docs:     cambios de documentación
+fix:      correcciones
+feat:     nueva funcionalidad
+refactor: reorganización
+```
+
+Ejemplo: `fix: corregir cuadre de ITBMS en notas de crédito`
+
+---
+
+## Contexto del dominio
+
+**DocuCenter** procesa los XML de la DGI de Panamá, gestiona facturas
+electrónicas multi-tenant por organización, valida RUC panameños
+(`8-123-456`, `E-8-123456`, `N-12-1234`, `NT-1-1234`, `PE-…`, `1AV-…`, y el
+formato empresarial de 3 partes), e integra con Sage, QuickBooks, Zoho, Xero,
+Shopify, Lightspeed y más.
+
+Modelos principales: `FeHeader` (57 columnas), `FeDetail`, `FePayment`,
+`Organization`, `User`, `ChartExp` (24 periodos de saldo).
+
+Campos recientes documentados: `gPedComlr_dNroPed` (renombrado de
+`gPedComGl_dNroPed`).

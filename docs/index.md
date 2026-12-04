@@ -8,6 +8,32 @@ Esta es la documentación completa del sistema DocuCenter, organizada por catego
 
 - **[Workflow de Entrenamiento Document AI](./document-ai-training-workflow.md)** ⭐ - Guía completa paso a paso para entrenar modelos custom de Google Document AI
 
+### 🏗️ [Arquitectura](./arquitectura/index.md)
+Referencia técnica completa del sistema, verificada contra el código fuente. **Es la sección de entrada para agentes de IA** que necesitan operar, extender o diagnosticar DocuCenter:
+
+- **[Índice y convenciones](./arquitectura/00-indice-general.md)** ⭐ - Métricas verificadas, reglas obligatorias del proyecto y glosario de dominio
+- **[Arquitectura general](./arquitectura/01-arquitectura-general.md)** - Multi-tenancy, conexiones, colas, middleware, despliegue
+- **[Modelo de datos](./arquitectura/02-modelos-datos.md)** - Los 125 modelos con tabla, ubicación, PK y traits
+- **[Servicios e integraciones](./arquitectura/03-servicios-integraciones.md)** - Los 75 servicios, contratos y facades
+- **[Jobs y colas](./arquitectura/04-jobs-colas.md)** - Los 101 jobs, 34 colas y políticas de reintento
+- **[Comandos de consola](./arquitectura/05-comandos-consola.md)** - Los 171 comandos Artisan
+- **[Controladores y rutas](./arquitectura/06-controllers-rutas.md)** - Los 30 controladores, 75 rutas API y 144 rutas web
+- **[Livewire y panel admin](./arquitectura/07-livewire-panel-admin.md)** - Los 277 componentes del panel
+- **[Migraciones y BD](./arquitectura/08-migraciones-bd.md)** - Las 156 migraciones y el esquema multi-tenant
+- **[Traits, utils y helpers](./arquitectura/09-traits-utils-helpers.md)** - 16 traits, 14 utils, 12 helpers y 11 reglas
+- **[Flujos de FE](./arquitectura/10-flujos-facturacion-electronica.md)** - Emisión por PAC, importación, descargas y errores
+- **[Dominio de negocio](./arquitectura/11-dominio-negocio.md)** - Las entidades y las invariantes del sistema
+- **[Catálogo de integraciones](./arquitectura/12-catalogo-integraciones.md)** - Las 28 integraciones externas
+- **[Reglas de negocio](./arquitectura/13-reglas-negocio-validaciones.md)** - Las ~90 reglas de FE, ITBMS, RUC y pagos
+- **[Referencia API](./arquitectura/14-referencia-api.md)** - Los 75 endpoints con middleware y contrato
+- **[Módulos funcionales](./arquitectura/15-modulos-funcionales.md)** - Los 25 módulos del panel y del negocio
+- **[Arquitectura de testing](./arquitectura/16-testing.md)** - Los 137 tests, 40 fixtures, cobertura y huecos
+- **[Configuración y providers](./arquitectura/17-configuracion-providers.md)** - 31 configs, 7 providers, 33 CRUD y exports
+- **[Despliegue y producción](./arquitectura/18-despliegue-produccion.md)** - nginx + PHP-FPM, cron, workers y checklist
+- **[Integración QuickBooks](./arquitectura/19-integracion-quickbooks.md)** - Los dos flujos de sincronización con Intuit
+
+> 🤖 Para consumo automatizado por agentes, existe además un `llms.txt` en la raíz del repositorio con el resumen machine-readable del sistema.
+
 ### 🔌 [APIs](./api/)
 Documentación completa de todas las APIs disponibles en el sistema:
 
