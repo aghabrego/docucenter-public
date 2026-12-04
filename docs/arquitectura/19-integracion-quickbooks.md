@@ -2,7 +2,8 @@
 
 > Arquitectura completa de la integración con QuickBooks: **dos flujos
 > independientes** (facturas emitidas y ventas del ERP), el mecanismo de
-> reintento paso a paso, la deduplicación y el monitoreo.
+> reintento paso a paso, las **retenciones de ITBMS**, la deduplicación y el
+> monitoreo.
 
 > 📖 Para los **casos de error específicos** hay ~40 documentos dispersos en
 > [technical/](../technical/index.md) y [testing/](../testing/README.md). Este
@@ -12,16 +13,17 @@
 
 ## 📑 Índice
 
-1. [Visión general](#1-visión-general)
-2. [Los dos flujos de sincronización](#2-los-dos-flujos-de-sincronización)
-3. [La configuración](#3-la-configuración)
+1. [Visión general](#1-vision-general)
+2. [Los dos flujos de sincronización](#2-los-dos-flujos-de-sincronizacion)
+3. [La configuración](#3-la-configuracion)
 4. [Flujo A: factura emitida hacia QuickBooks](#4-flujo-a-factura-emitida-hacia-quickbooks)
 5. [Flujo B: venta del ERP hacia QuickBooks](#5-flujo-b-venta-del-erp-hacia-quickbooks)
-6. [Deduplicación](#6-deduplicación)
-7. [Los comandos](#7-los-comandos)
-8. [El monitor de sincronización](#8-el-monitor-de-sincronización)
-9. [Las validaciones](#9-las-validaciones)
-10. [Trampas conocidas](#10-trampas-conocidas)
+6. [Retenciones de ITBMS](#6-retenciones-de-itbms)
+7. [Deduplicación](#7-deduplicacion)
+8. [Los comandos](#8-los-comandos)
+9. [El monitor de sincronización](#9-el-monitor-de-sincronizacion)
+10. [Las validaciones](#10-las-validaciones)
+11. [Trampas conocidas](#11-trampas-conocidas)
 
 ---
 
@@ -275,7 +277,193 @@ lugar de fallar toda la sincronización.
 
 ---
 
-## 6. Deduplicación
+## 6. Retenciones de ITBMS
+
+La retención es un concepto que atraviesa **toda** la facturación de Panamá, no
+solo QuickBooks. QuickBooks es simplemente uno de los caminos por los que una
+retención puede llegar a la factura.
+
+### 6.1 El catálogo de objetos de retención
+
+| Modelo | `Objectretention` |
+|--------|------------------|
+| Tabla | `object_retentions` |
+| Ubicación | **BD principal** (trait `CatalogConnection`) |
+| Campos | `id`, `name`, `code` |
+| Migración | `2024_10_24_020438_create_objectretentions_table.php` |
+| Seeder | `database/seeders/ObjectretentionSeeder.php` ← carga `database/seeders/csv/object_retention.csv` |
+
+**Los 6 códigos oficiales de la DGI:**
+
+| Código | Concepto | % |
+|--------|----------|---|
+| **1** | Pago por servicio profesional al estado | 100% |
+| **2** | Pago por venta de bienes/servicios al estado | 50% |
+| **3** | Pago o acreditación a no domiciliado o empresa constituida en el exterior | 100% |
+| **4** | Pago o acreditación por compra de bienes/servicios | 50% |
+| **7** | Pago a comercio afiliado a sistema de TC/TD | 50% |
+| **8** | Otros (disminución de la retención) | Manual |
+
+> 🔑 **El catálogo vive en la BD principal, no en el tenant.** Por eso
+> `Objectretention` usa `CatalogConnection`: se lee de la principal sin
+> alterar la conexión global del request, y las escrituras posteriores de la
+> emisión (`$this->sale->save()`, `$this->customer->update()`) siguen yendo al
+> tenant correcto.
+
+### 6.2 Dónde vive el código de retención del cliente
+
+El código **no** está en la factura: está en el **cliente**.
+
+| Modelo | Campo |
+|--------|-------|
+| `CustomersImp` | `RetencionCodigo` |
+
+> 🔑 **Es un atributo del cliente, no de la venta.** Si el cliente tiene
+> retención asignada, **todas** sus facturas la llevan. Por eso no se pide en
+> cada emisión.
+
+### 6.3 El flujo completo en QuickBooks
+
+```
+[Request]  RetencionCodigo (en los datos del cliente)
+    │
+    ▼
+QuickBooksOnlineService::createDefaultClient()
+    ├─ valida el código contra el catálogo DGI
+    │    ├─ si es 1, 2, 3, 4, 7 u 8 → lo acepta
+    │    └─ si no → lo IGNORA y hace Log::warning
+    │         (el PAC rechaza con validación DGI 2650)
+    └─ lo guarda en:
+         ├─ Customers_Imp.RetencionCodigo   (el modelo)
+         └─ Custom_field del cliente en QuickBooks
+    │
+    ▼
+QuickBooksOnlineService::issueInvoice()
+    │
+    ▼
+hydrateRetentionFromCustomer()          ← protected
+    ├─ lee Customers_Imp.RetencionCodigo
+    ├─ busca el registro en object_retentions por code
+    │    └─ si no existe → Log::warning y sale (sin retención)
+    ├─ guarda el ID del catálogo en $otroObjetoRetencion
+    ├─ si el código es 8 → $otroMontoRetencion = 0 (monto manual)
+    └─ calcula $baseRetencion = $this->sale->Subtotal  (base gravada)
+    │
+    ▼
+issueDocumentRun()
+    └─ arma el bloque gTot.gRetenc:
+         cCodRetenc = <código del catálogo>
+         cValRetenc = <monto calculado>
+```
+
+### 6.4 Las dos bases de cálculo — la trampa
+
+**Este es el punto más sutil del sistema.** Hay **dos bases distintas** según
+el camino de emisión:
+
+| Camino | Base de cálculo | Dónde |
+|--------|-----------------|-------|
+| **QB (nuevo)** | `Subtotal` (base gravada) | `hydrateRetentionFromCustomer()` → `$baseRetencion` |
+| **Panel (histórico)** | `totalITBMS` | `FE/Create.php`, `Ezee/Create.php` |
+
+```php
+// app/Http/Livewire/Admin/Einvoice/CreateFastJob.php
+// Base de cálculo: la sobreescrita por el flujo emisor si existe,
+// caso contrario el ITBMS total (comportamiento histórico).
+$baseRetencion = is_null($this->baseRetencion)
+    ? (float) $this->totalITBMS
+    : (float) $this->baseRetencion;
+```
+
+> ⚠️ **La diferencia es real y cambia el monto de la retención.** En el flujo
+> de QuickBooks la retención se aplica sobre la **base gravada**
+> (`Subtotal` = `TotalAmt - TotalTax`), no sobre el ITBMS. El comentario del
+> código lo dice explícitamente:
+>
+> *"El porcentaje del catálogo DGI (100% / 50%) se aplica sobre el monto
+> gravado, no sobre el ITBMS."*
+
+**Los porcentajes por código** (idénticos en ambos caminos):
+
+| Código | Cálculo |
+|--------|---------|
+| 1 | base × 100% |
+| 2 | base × 50% |
+| 3 | base × 100% |
+| 4 | base × 50% |
+| 7 | base × 50% |
+| 8 | `$otroMontoRetencion` (monto manual) |
+
+### 6.5 El orden de hidratación — la otra trampa
+
+```php
+/**
+ * El código de retención vive en el cliente (Customers_Imp.RetencionCodigo) y
+ * se resuelve contra el catálogo object_retentions para obtener el registro
+ * que el bloque de emisión consume.
+ *
+ * mount1() llama resetStept6(), que deja otroObjetoRetencion en null, por eso
+ * la hidratación debe ejecutarse DESPUÉS de mount1() y ANTES de
+ * issueDocumentRun(), que es donde se arma el bloque gTot.gRetenc.
+ */
+```
+
+El orden es **obligatorio**:
+
+```
+mount1()                    → resetea otroObjetoRetencion a null
+    ↓
+hydrateRetentionFromCustomer()  → lo rellena desde el cliente
+    ↓
+issueDocumentRun()          → arma gTot.gRetenc
+```
+
+> 🔑 **Si `hydrateRetentionFromCustomer()` corre antes de `mount1()`, la
+> retención se pierde silenciosamente** y la factura sale sin `gRetenc` — sin
+> error, solo un Log::warning.
+
+### 6.6 Validación DGI 2650
+
+El PAC rechaza la factura cuando el código de retención **no existe en el
+catálogo**. Por eso el servicio lo valida antes de guardarlo:
+
+```php
+$retencionCodigoInt = (int) $retencionCodigoFromRequest;
+if (in_array($retencionCodigoInt, [1, 2, 3, 4, 7, 8], true)) {
+    $retencionCodigo = (string) $retencionCodigoInt;
+} else {
+    Log::warning('QuickBooks createDefaultClient: código de retención inválido, se ignora', [
+        'organization_id' => $organization->id,
+        'retencion_codigo_recibido' => $retencionCodigoFromRequest,
+        'codigos_validos' => [1, 2, 3, 4, 7, 8],
+    ]);
+}
+```
+
+### 6.7 El campo en el cliente de QuickBooks
+
+`RetencionCodigo` viaja como **custom field** al cliente de QuickBooks:
+
+| Contexto | Campo |
+|----------|-------|
+| Lectura desde QB | `CODIGO_RETENCION` → fallback `RetencionCodigo` |
+| Escritura a QB | `RetencionCodigo` |
+
+El mapeo completo de custom fields del cliente está en el docblock de
+`createDefaultClient()`:
+
+| Custom field | Contenido |
+|--------------|-----------|
+| `Custom_field1` | RUC del cliente (o PASAPORTE para extranjeros) |
+| `Custom_field2` | DV del cliente (solo nacionales) |
+| `Custom_field3` | TIPO_RECEPTOR ID (1=Contribuyente, 2=Consumidor final, 3=Gobierno, 4=Extranjero) |
+| `Custom_field4` | Tipo de contribuyente (1=Persona Natural, 2=Persona Jurídica) |
+| `Custom_field5` | Código de ubicación `provincia-distrito-corregimiento` |
+| `RetencionCodigo` | **Código de retención de ITBMS** (DGI `cCodRetenc`: 1, 2, 3, 4, 7, 8) |
+
+---
+
+## 7. Deduplicación
 
 La deduplicación de QuickBooks tiene **varias capas** (documentadas en
 ~8 documentos bajo `technical/`).
@@ -311,7 +499,7 @@ QuickBooks.
 
 ---
 
-## 7. Los comandos
+## 8. Los comandos
 
 | Comando | Propósito |
 |---------|-----------|
@@ -350,7 +538,7 @@ Es el comando de diagnóstico principal. Hace tres cosas:
 
 ---
 
-## 8. El monitor de sincronización
+## 9. El monitor de sincronización
 
 `app/Http/Livewire/Admin/Reports/QuickBooksSyncMonitor.php` — panel de
 seguimiento en `/admin/reports/quickbooks-sync-monitor`.
@@ -377,7 +565,7 @@ SUM(CASE WHEN intuit_sync_status IS NULL        THEN 1 ELSE 0 END) as pending
 
 ---
 
-## 9. Las validaciones
+## 10. Las validaciones
 
 ### 9.1 Los Form Requests
 
@@ -402,11 +590,17 @@ antes de crear la venta. Verifica datos fiscales, país y tipo de contribuyente.
 
 ---
 
-## 10. Trampas conocidas
+## 11. Trampas conocidas
 
 | Trampa | Detalle |
 |--------|---------|
 | **Los dos flujos no son el mismo** | `fe_header` ≠ `Sales_Header_Imp`. Confundirlos hace que el diagnóstico apunte al lugar equivocado |
+| **La retención tiene dos bases de cálculo** | QB usa `Subtotal` (base gravada); el panel usa `totalITBMS`. El monto **difiere** |
+| **La hidratación de la retención tiene un orden fijo** | Después de `mount1()`, antes de `issueDocumentRun()`. Si se altera, la retención se pierde sin error |
+| **Un código de retención fuera del catálogo se ignora en silencio** | Solo hay un `Log::warning`. El PAC después rechaza con DGI 2650 |
+| **El catálogo `object_retentions` está en la BD principal** | No en el tenant. Se lee con `CatalogConnection` |
+| **La retención es del cliente, no de la factura** | Si el cliente la tiene, todas sus facturas la llevan |
+| **El código 8 requiere monto manual** | `otroMontoRetencion`; por defecto se pone en 0 |
 | **Un 200 no significa factura creada** | QuickBooks puede devolver 200 con un cuerpo de error |
 | **El rate limit de Intuit es agresivo** | Por eso el backoff de 8 reintentos. No lo acortes |
 | **`pending` es `NULL`, no `'pending'`** | En los contadores del monitor; en `fe_header` el default sí es `'pending'` |

@@ -378,6 +378,40 @@ multinivel**.
 `GET /api/v1/fe/download_base64_document/{id}` devuelve el documento
 codificado en base64. Es el formato más cómodo para integradores.
 
+### 8.3 Las retenciones de ITBMS
+
+La retención es un bloque opcional del total (`gTot.gRetenc`) que puede
+aparecer en cualquier factura.
+
+**El flujo conceptual:**
+
+```
+Cliente con RetencionCodigo asignado   (Customers_Imp.RetencionCodigo)
+    │
+    ▼
+Se resuelve contra el catálogo object_retentions  (BD principal)
+    │  ├─ código 1, 3 → 100% de la base
+    │  ├─ código 2, 4, 7 → 50% de la base
+    │  └─ código 8 → monto manual
+    ▼
+gTot.gRetenc = { cCodRetenc, cValRetenc }
+```
+
+**La base de cálculo depende del camino de emisión** — es la trampa más sutil
+del sistema:
+
+| Camino | Base |
+|--------|------|
+| Flujo emisor nuevo (QuickBooks) | `Subtotal` (base gravada) |
+| Panel (`FE/Create.php`, `Ezee/Create.php`) | `totalITBMS` |
+
+> 🔑 **Un código de retención fuera del catálogo (1, 2, 3, 4, 7, 8) se
+> descarta en silencio** — solo queda un `Log::warning`. El PAC después
+> rechaza la factura con la **validación DGI 2650**.
+
+📖 Detalle completo en
+[19 - Integración QuickBooks](19-integracion-quickbooks.md#6-retenciones-de-itbms).
+
 ---
 
 ## 9. Manejo de errores

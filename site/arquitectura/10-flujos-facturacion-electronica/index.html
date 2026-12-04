@@ -1493,6 +1493,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#83-las-retenciones-de-itbms" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.3 Las retenciones de ITBMS
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -10751,6 +10762,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#83-las-retenciones-de-itbms" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.3 Las retenciones de ITBMS
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -11437,6 +11459,47 @@ multinivel</strong>.</p>
 <h3 id="82-el-endpoint-base64">8.2 El endpoint base64<a class="headerlink" href="#82-el-endpoint-base64" title="Permanent link">&para;</a></h3>
 <p><code>GET /api/v1/fe/download_base64_document/{id}</code> devuelve el documento
 codificado en base64. Es el formato más cómodo para integradores.</p>
+<h3 id="83-las-retenciones-de-itbms">8.3 Las retenciones de ITBMS<a class="headerlink" href="#83-las-retenciones-de-itbms" title="Permanent link">&para;</a></h3>
+<p>La retención es un bloque opcional del total (<code>gTot.gRetenc</code>) que puede
+aparecer en cualquier factura.</p>
+<p><strong>El flujo conceptual:</strong></p>
+<div class="highlight"><pre><span></span><code>Cliente con RetencionCodigo asignado   (Customers_Imp.RetencionCodigo)
+    │
+    ▼
+Se resuelve contra el catálogo object_retentions  (BD principal)
+    │  ├─ código 1, 3 → 100% de la base
+    │  ├─ código 2, 4, 7 → 50% de la base
+    │  └─ código 8 → monto manual
+    ▼
+gTot.gRetenc = { cCodRetenc, cValRetenc }
+</code></pre></div>
+<p><strong>La base de cálculo depende del camino de emisión</strong> — es la trampa más sutil
+del sistema:</p>
+<table>
+<thead>
+<tr>
+<th>Camino</th>
+<th>Base</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Flujo emisor nuevo (QuickBooks)</td>
+<td><code>Subtotal</code> (base gravada)</td>
+</tr>
+<tr>
+<td>Panel (<code>FE/Create.php</code>, <code>Ezee/Create.php</code>)</td>
+<td><code>totalITBMS</code></td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>🔑 <strong>Un código de retención fuera del catálogo (1, 2, 3, 4, 7, 8) se
+descarta en silencio</strong> — solo queda un <code>Log::warning</code>. El PAC después
+rechaza la factura con la <strong>validación DGI 2650</strong>.</p>
+</blockquote>
+<p>📖 Detalle completo en
+<a href="../19-integracion-quickbooks/#6-retenciones-de-itbms">19 - Integración QuickBooks</a>.</p>
 <hr />
 <h2 id="9-manejo-de-errores">9. Manejo de errores<a class="headerlink" href="#9-manejo-de-errores" title="Permanent link">&para;</a></h2>
 <h3 id="91-pacemissionerror">9.1 <code>PacEmissionError</code><a class="headerlink" href="#91-pacemissionerror" title="Permanent link">&para;</a></h3>

@@ -10,7 +10,7 @@
 
 1. [Los service providers](#1-los-service-providers)
 2. [Los eventos y sus listeners](#2-los-eventos-y-sus-listeners)
-3. [Los archivos de configuración](#3-los-archivos-de-configuración)
+3. [Los archivos de configuración](#3-los-archivos-de-configuracion)
 4. [Los componentes CRUD](#4-los-componentes-crud)
 5. [Exports e Imports](#5-exports-e-imports)
 6. [Las vistas](#6-las-vistas)

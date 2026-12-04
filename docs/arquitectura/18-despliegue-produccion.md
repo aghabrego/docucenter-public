@@ -7,13 +7,13 @@
 
 ## 📑 Índice
 
-1. [Dos topologías](#1-dos-topologías)
-2. [Producción: nginx + PHP-FPM](#2-producción-nginx-php-fpm)
+1. [Dos topologías](#1-dos-topologias)
+2. [Producción: nginx + PHP-FPM](#2-produccion-nginx-php-fpm)
 3. [El aislamiento entre sitios](#3-el-aislamiento-entre-sitios)
 4. [El cron del scheduler](#4-el-cron-del-scheduler)
 5. [Los workers](#5-los-workers)
-6. [Los scripts de operación](#6-los-scripts-de-operación)
-7. [Diagnóstico](#7-diagnóstico)
+6. [Los scripts de operación](#6-los-scripts-de-operacion)
+7. [Diagnóstico](#7-diagnostico)
 8. [Checklist de despliegue](#8-checklist-de-despliegue)
 
 ---

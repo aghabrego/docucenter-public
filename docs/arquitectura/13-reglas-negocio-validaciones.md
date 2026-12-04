@@ -155,7 +155,27 @@ referencia completa.
 | `gTot.gRetenc` | `nullable\|array` |
 | `gTot.gPagPlazo` | `nullable\|array` |
 
-### 2.7 Pedido de compra (`gPedComGl`)
+### 2.7 Retenciones (`gTot.gRetenc`)
+
+| Campo | Regla |
+|-------|-------|
+| `gTot.gRetenc` | `nullable\|array` |
+| `gTot.gRetenc.cCodRetenc` | Código del catálogo de objetos de retención |
+| `gTot.gRetenc.cValRetenc` | Monto de la retención |
+
+> 🔑 **La retención no se pide en la venta: es un atributo del cliente.**
+> El código vive en `Customers_Imp.RetencionCodigo` y se resuelve contra el
+> catálogo `object_retentions`.
+>
+> **Los 6 códigos válidos de la DGI:** `1`, `2`, `3`, `4`, `7`, `8`.
+> Cualquier otro valor se **descarta** porque el PAC rechaza con la
+> **validación DGI 2650**.
+>
+> 📖 El flujo completo (las dos bases de cálculo y el orden de hidratación)
+> está en
+> [19 - Integración QuickBooks](19-integracion-quickbooks.md#6-retenciones-de-itbms).
+
+### 2.8 Pedido de compra (`gPedComGl`)
 
 | Campo | Regla | Nota |
 |-------|-------|------|

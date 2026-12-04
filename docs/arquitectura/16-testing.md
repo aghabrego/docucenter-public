@@ -12,7 +12,7 @@
 3. [Los tests de Unit](#3-los-tests-de-unit)
 4. [Los fakes](#4-los-fakes)
 5. [Los fixtures](#5-los-fixtures)
-6. [Ejecución](#6-ejecución)
+6. [Ejecución](#6-ejecucion)
 7. [Cobertura y huecos](#7-cobertura-y-huecos)
 8. [Scripts de testing](#8-scripts-de-testing)
 

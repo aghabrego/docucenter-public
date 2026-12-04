@@ -11,14 +11,14 @@
 
 ## 📑 Índice
 
-1. [Mapa de los módulos](#1-mapa-de-los-módulos)
-2. [Facturación electrónica](#2-facturación-electrónica)
+1. [Mapa de los módulos](#1-mapa-de-los-modulos)
+2. [Facturación electrónica](#2-facturacion-electronica)
 3. [ERP y ventas](#3-erp-y-ventas)
 4. [Contabilidad](#4-contabilidad)
 5. [POS e integraciones comerciales](#5-pos-e-integraciones-comerciales)
-6. [Operación y plataforma](#6-operación-y-plataforma)
-7. [Catálogos y configuración](#7-catálogos-y-configuración)
-8. [Documentos internos por módulo](#8-documentos-internos-por-módulo)
+6. [Operación y plataforma](#6-operacion-y-plataforma)
+7. [Catálogos y configuración](#7-catalogos-y-configuracion)
+8. [Documentos internos por módulo](#8-documentos-internos-por-modulo)
 
 ---
 
